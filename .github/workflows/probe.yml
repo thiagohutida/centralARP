@@ -12,14 +12,18 @@ jobs:
       - uses: actions/checkout@v4
       - name: Testa APIs
         run: |
+          set +e
           out=probe/result.txt; : > $out
-          t(){ echo "=== $1" >> $out; curl -sS -L --max-time 60 -o /tmp/b -w "HTTP %{http_code} | %{size_download} bytes | %{content_type}\n" "$1" >> $out 2>&1; head -c 1500 /tmp/b >> $out 2>/dev/null; echo >> $out; }
+          t(){ echo "=== $1" >> $out; curl -sS -L --connect-timeout 20 --max-time 90 -o /tmp/b -w "HTTP %{http_code} | %{size_download} bytes | %{content_type}\n" "$1" >> $out 2>&1; head -c 1500 /tmp/b; rm -f /tmp/b >> $out 2>/dev/null; echo >> $out; }
           t "http://repositorio.dados.gov.br/seges/detru/siconv_convenio.csv.zip"
           t "https://repositorio.dados.gov.br/seges/detru/siconv_plano_aplicacao_detalhado.csv.zip"
           t "https://api.transferegov.gestao.gov.br/"
           t "https://pncp.gov.br/api/consulta/v1/atas?dataInicial=20261210&dataFinal=20261220&pagina=1&tamanhoPagina=5"
           t "https://dadosabertos.compras.gov.br/modulo-arp/1_consultarARP?pagina=1&tamanhoPagina=10&dataVigenciaInicialMin=2026-12-01&dataVigenciaInicialMax=2026-12-20"
           t "https://dadosabertos.compras.gov.br/modulo-arp/2_consultarARPItem?pagina=1&tamanhoPagina=10&dataVigenciaInicialMin=2026-12-01&dataVigenciaInicialMax=2026-12-20"
-          ls -la /tmp/b
+          t "https://www.google.com/"
+          t "https://www.gov.br/"
+          t "https://transferegov.sistema.gov.br/"
+          t "https://api.transferegov.gestao.gov.br/transferenciasespeciais/"
           git config user.name "github-actions"; git config user.email "actions@github.com"
           git add probe/result.txt; git commit -m "Resultado do teste de APIs" && git push
