@@ -636,7 +636,7 @@ details.conv .conv-graus{flex-basis:100%;margin-left:0!important;justify-content
 #btn-clear{border:1px solid var(--dsa-line);color:#1E293B;}
 .filters:has(.active-filters:empty) #btn-clear{opacity:.55;}
 /* Aviso orientativo junto dos resultados, compacto */
-.advisory{margin:4px 0 12px!important;}
+.advisory{margin:0 0 16px!important;}
 /* Barra de resultados fixa ao rolar */
 .results-bar{z-index:20;background:rgba(248,250,252,.96);backdrop-filter:blur(6px);padding:8px 0;margin-bottom:12px!important;border-bottom:1px solid var(--dsa-line);}
 .rb-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-left:auto;}
@@ -717,6 +717,16 @@ details.conv[open]>summary{border-left:5px solid var(--dsa-amber)!important;}
     </div>
   </section>
 
+  <section class="advisory" aria-labelledby="adv-title">
+    <p class="adv-title" id="adv-title"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg>Aviso orientativo</p>
+    <p>Esta relação tem caráter <b>meramente sinalizador e orientativo</b> e não é vinculante: apenas indica a existência de possíveis ARPs vigentes. Cabe <b>integralmente ao estado/convenente</b> avaliar as especificações técnicas, a compatibilidade com o PAD e com o Termo de Referência, o saldo disponível na ARP, os limites legais e a vantajosidade antes de qualquer adesão.</p>
+    <details id="adv-details">
+      <summary>Ver demais ressalvas e significado dos graus</summary>
+      <p>ARP vigente não significa saldo disponível. Diferença de referência não representa economia realizada. A adesão a ARP não constitui obrigação. Não há indicação de fornecedor. Eventual exigência de adesão pela concedente depende de manifestação prévia da CONJUR. É necessário obter a aceitação prévia do órgão gerenciador e do fornecedor.</p>
+      <p>O grau de correspondência indica apenas a consistência da comparação feita pela pesquisa: <b>Alta</b> = mesmo tipo de bem com atributos conferíveis; <b>Média</b> = mesmo tipo de bem, mas a descrição do PAD ou da ARP não permite confirmar todos os atributos; <b>Baixa</b> = apenas a classe do bem coincide, com atributo divergente ou preço fora da faixa de 0,5 a 1,5 vez o valor do PAD, o que pode indicar bem diverso. Em todos os graus, a conferência técnica cabe ao convenente.</p>
+    </details>
+  </section>
+
   <section class="filters" aria-labelledby="filters-title">
     <h2 id="filters-title" class="sr-only">Filtros</h2>
     <button type="button" class="filters-toggle" id="filters-toggle" aria-expanded="false" aria-controls="filters-body"><span id="filters-toggle-label">Filtros e busca</span><span class="chev" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span></button>
@@ -759,16 +769,6 @@ details.conv[open]>summary{border-left:5px solid var(--dsa-amber)!important;}
         <div class="active-filters" id="active-filters" aria-label="Filtros ativos"></div>
       </div>
     </div>
-  </section>
-
-  <section class="advisory" aria-labelledby="adv-title">
-    <p class="adv-title" id="adv-title"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg>Aviso orientativo</p>
-    <p>Esta relação tem caráter <b>meramente sinalizador e orientativo</b> e não é vinculante: apenas indica a existência de possíveis ARPs vigentes. Cabe <b>integralmente ao estado/convenente</b> avaliar as especificações técnicas, a compatibilidade com o PAD e com o Termo de Referência, o saldo disponível na ARP, os limites legais e a vantajosidade antes de qualquer adesão.</p>
-    <details id="adv-details">
-      <summary>Ver demais ressalvas e significado dos graus</summary>
-      <p>ARP vigente não significa saldo disponível. Diferença de referência não representa economia realizada. A adesão a ARP não constitui obrigação. Não há indicação de fornecedor. Eventual exigência de adesão pela concedente depende de manifestação prévia da CONJUR. É necessário obter a aceitação prévia do órgão gerenciador e do fornecedor.</p>
-      <p>O grau de correspondência indica apenas a consistência da comparação feita pela pesquisa: <b>Alta</b> = mesmo tipo de bem com atributos conferíveis; <b>Média</b> = mesmo tipo de bem, mas a descrição do PAD ou da ARP não permite confirmar todos os atributos; <b>Baixa</b> = apenas a classe do bem coincide, com atributo divergente ou preço fora da faixa de 0,5 a 1,5 vez o valor do PAD, o que pode indicar bem diverso. Em todos os graus, a conferência técnica cabe ao convenente.</p>
-    </details>
   </section>
 
   <div class="results-bar">
@@ -1517,5 +1517,6 @@ document.querySelectorAll('#adv-details, #note-details').forEach(d=>{ const s=d.
 applyFilters();
 })();
 </script>
+<style id="dsa-late">@media (max-width:639px){.advisory.advisory p:not(.adv-title),.advisory.advisory details p,.advisory.advisory li{text-align:left!important;hyphens:none!important;-webkit-hyphens:none!important;}}</style>
 </body>
 </html>
