@@ -1,0 +1,35 @@
+=== http://repositorio.dados.gov.br/seges/detru/siconv_convenio.csv.zip
+curl: (28) Connection timed out after 20002 milliseconds
+HTTP 000 | 0 bytes | 
+
+=== https://repositorio.dados.gov.br/seges/detru/siconv_plano_aplicacao_detalhado.csv.zip
+curl: (28) Connection timed out after 20002 milliseconds
+HTTP 000 | 0 bytes | 
+
+=== https://api.transferegov.gestao.gov.br/
+HTTP 403 | 5662 bytes | text/html; charset=UTF-8
+
+=== https://pncp.gov.br/api/consulta/v1/atas?dataInicial=20261210&dataFinal=20261220&pagina=1&tamanhoPagina=5
+curl: (28) Connection timed out after 20001 milliseconds
+HTTP 000 | 0 bytes | 
+
+=== https://dadosabertos.compras.gov.br/modulo-arp/1_consultarARP?pagina=1&tamanhoPagina=10&dataVigenciaInicialMin=2026-12-01&dataVigenciaInicialMax=2026-12-20
+HTTP 200 | 73 bytes | application/json
+
+=== https://dadosabertos.compras.gov.br/modulo-arp/2_consultarARPItem?pagina=1&tamanhoPagina=10&dataVigenciaInicialMin=2026-12-01&dataVigenciaInicialMax=2026-12-20
+HTTP 200 | 73 bytes | application/json
+
+=== https://www.google.com/
+HTTP 200 | 90478 bytes | text/html; charset=ISO-8859-1
+
+=== https://www.gov.br/
+curl: (28) Connection timed out after 20002 milliseconds
+HTTP 000 | 0 bytes | 
+
+=== https://transferegov.sistema.gov.br/
+curl: (6) Could not resolve host: transferegov.sistema.gov.br
+HTTP 000 | 0 bytes | 
+
+=== https://api.transferegov.gestao.gov.br/transferenciasespeciais/
+HTTP 403 | 5662 bytes | text/html; charset=UTF-8
+
