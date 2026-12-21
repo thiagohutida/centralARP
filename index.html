@@ -528,6 +528,13 @@ details.conv[open]>summary{border-left-color:var(--dsa-amber);}
 </style>
 <style id="desata-ux-css">
 
+/* filtros recolhidos também no computador */
+.filters-toggle{display:flex!important;width:100%;justify-content:space-between;align-items:center;min-height:44px;border:0;border-radius:8px;background:transparent;box-shadow:none!important;padding:4px 2px;font-weight:700;font-size:1rem;color:var(--navy,#071D41);cursor:pointer}
+.filters-toggle .chev{width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center}
+.filters-toggle[aria-expanded=true] .chev{transform:rotate(180deg)}
+.filters-body{display:none;margin-top:14px}
+.filters-body.open{display:block}
+
 /* graus: sem descrição embaixo; "i" com explicação ao passar o mouse */
 .pills .pill,.pills .pill[aria-pressed]{flex-direction:row!important;align-items:center!important;justify-content:flex-start!important;min-height:46px!important;gap:8px!important;position:relative;}
 .pills .pill .p-main{display:inline-flex;align-items:center;gap:8px;}
@@ -1477,7 +1484,7 @@ $('btn-clear').addEventListener('click',clearFilters);
 $('empty-clear').addEventListener('click',clearFilters);
 $('btn-export').addEventListener('click',exportCSV);
 $('filters-toggle').addEventListener('click',()=>{ const b=$('filters-body'); const open=b.classList.toggle('open'); $('filters-toggle').setAttribute('aria-expanded', String(open)); });
-if(window.matchMedia('(min-width:640px)').matches){ $('filters-body').classList.add('open'); $('filters-toggle').setAttribute('aria-expanded','true'); }
+/* filtros começam recolhidos em todas as telas */
 
 ['tab-grupo','tab-tabela'].forEach(id=>{
   $(id).addEventListener('click',()=>setView(id==='tab-grupo'?'grupo':'tabela'));
