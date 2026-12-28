@@ -11,6 +11,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -27,20 +28,54 @@ MAX_ATAS_POR_COMPRA = 10
 VERSAO = 1
 
 
+class Ritmo:
+    """Quando o servidor pede para ir mais devagar (429), todas as consultas esperam juntas."""
+
+    def __init__(self):
+        self.trava, self.ate, self.seguidos = threading.Lock(), 0, 0
+
+    def espera(self):
+        while (falta := self.ate - time.time()) > 0:
+            time.sleep(falta)
+
+    def reduz(self, pedido):
+        with self.trava:
+            if time.time() < self.ate:
+                return
+            self.seguidos += 1
+            pausa = max(int(pedido) if (pedido or "").isdigit() else 0, min(30 * 2 ** (self.seguidos - 1), 600))
+            self.ate = time.time() + pausa
+            print(f"  limite de consultas atingido; pausa de {pausa} s", flush=True)
+
+    def normal(self):
+        if time.time() > self.ate:
+            self.seguidos = 0
+
+
+RITMO = {"pncp.gov.br": Ritmo(), "dadosabertos.compras.gov.br": Ritmo()}
+
+
 def pega(url, tentativas=7, espera=4, tempo=180):
-    erro = None
-    for t in range(tentativas):
+    ritmo, erro, t, limites = RITMO[url.split("/")[2]], None, 0, 0
+    while t < tentativas and limites < 40:
+        ritmo.espera()
         try:
             with urllib.request.urlopen(url, timeout=tempo) as r:
                 corpo = r.read()
+                ritmo.normal()
                 return json.loads(corpo) if corpo else None
         except urllib.error.HTTPError as e:
             if e.code in (404, 204):
                 return None
             erro = e
+            if e.code == 429:
+                limites += 1
+                ritmo.reduz(e.headers.get("Retry-After"))
+                continue
         except Exception as e:
             erro = e
-        time.sleep(espera * (t + 1))
+        t += 1
+        time.sleep(espera * t)
     raise RuntimeError(f"{url}: {erro}")
 
 
@@ -57,19 +92,21 @@ def salva(caminho, dado):
     os.replace(caminho + ".p", caminho)
 
 
-def paginas(url, paralelo):
-    """Lê todas as páginas de uma consulta do PNCP; qualquer página perdida interrompe."""
-    p1 = pega(f"{url}&pagina=1&tamanhoPagina=500")
+def paginas(url, paralelo, inicio=1):
+    """Lê as páginas de uma consulta do PNCP, em ordem; uma página perdida interrompe a leitura."""
+    def le(n):
+        return pega(f"{url}&pagina={n}&tamanhoPagina=500")
+    p1 = le(inicio)
     if not p1:
         return
-    yield p1["data"]
+    yield inicio, p1["data"]
     total = p1["totalPaginas"]
+    print(f"  {total} páginas", flush=True)
     with ThreadPoolExecutor(paralelo) as ex:
-        lidas = ex.map(lambda n: pega(f"{url}&pagina={n}&tamanhoPagina=500"), range(2, total + 1))
-        for n, d in enumerate(lidas, 2):
-            if n % 50 == 0:
-                print(f"  página {n} de {total}", flush=True)
-            yield (d or {}).get("data", [])
+        for i in range(inicio + 1, total + 1, 50):
+            bloco = range(i, min(i + 50, total + 1))
+            for n, d in zip(bloco, ex.map(le, bloco)):
+                yield n, (d or {}).get("data", [])
 
 
 def aplica(atas, registros):
@@ -87,21 +124,28 @@ def aplica(atas, registros):
     return mexidas
 
 
-def atualiza_atas(est, hoje):
+def atualiza_atas(est, hoje, grava):
     atas = est["atas"]
     if not est.get("lido_ate"):
-        print("Primeira leitura do PNCP: base completa", flush=True)
-        dia = hoje.strftime("%Y%m%d")
-        for regs in paginas(f"{PNCP}/consulta/v1/atas?dataInicial={dia}&dataFinal={dia}", 6):
+        # A base inteira demora; o ponto de parada é salvo para continuar de onde estava
+        base = est.setdefault("base", {"dia": str(hoje), "pagina": 1})
+        print(f"PNCP: base completa de {base['dia']}, a partir da página {base['pagina']}", flush=True)
+        dia = base["dia"].replace("-", "")
+        for n, regs in paginas(f"{PNCP}/consulta/v1/atas?dataInicial={dia}&dataFinal={dia}", 3, base["pagina"]):
             aplica(atas, regs)
-    else:
-        ini = datetime.strptime(est["lido_ate"], "%Y-%m-%d").date() - timedelta(days=1)
-        mexidas = set()
-        for regs in paginas(f"{PNCP}/consulta/v1/atas/atualizacao?dataInicial={ini:%Y%m%d}&dataFinal={hoje:%Y%m%d}", 3):
-            mexidas |= aplica(atas, regs)
-        for c in mexidas:
-            est["compras"].pop(c, None)
-        print(f"PNCP: {len(mexidas)} compras com atas alteradas desde {ini}", flush=True)
+            if n % 50 == 0:
+                base["pagina"] = n + 1
+                grava()
+                print(f"  página {n}", flush=True)
+        est["lido_ate"] = est.pop("base")["dia"]
+        grava()
+    ini = datetime.strptime(est["lido_ate"], "%Y-%m-%d").date() - timedelta(days=1)
+    mexidas = set()
+    for _, regs in paginas(f"{PNCP}/consulta/v1/atas/atualizacao?dataInicial={ini:%Y%m%d}&dataFinal={hoje:%Y%m%d}", 2):
+        mexidas |= aplica(atas, regs)
+    for c in mexidas:
+        est["compras"].pop(c, None)
+    print(f"PNCP: {len(mexidas)} compras com atas alteradas desde {ini}", flush=True)
     est["lido_ate"] = str(hoje)
     for nr in [n for n, a in atas.items() if a[2] < str(hoje)]:
         del atas[nr]
@@ -187,14 +231,14 @@ def main():
     est = abre(arq, {})
     if est.get("versao") != VERSAO:
         est = {"versao": VERSAO, "atas": {}, "esferas": {}, "ufs": {}, "compras": {}}
-    atualiza_atas(est, hoje)
+    atualiza_atas(est, hoje, lambda: salva(arq, est))
     salva(arq, est)
     atas = est["atas"]
     print(f"{len(atas)} atas vigentes que permitem adesão", flush=True)
 
     novos = {a[3] for a in atas.values()} - set(est["esferas"])
     est["esferas"].update(em_paralelo(
-        lambda c: (pega(f"{PNCP}/pncp/v1/orgaos/{c}", tempo=60) or {}).get("esferaId") or "?", novos, 8, "Órgãos"))
+        lambda c: (pega(f"{PNCP}/pncp/v1/orgaos/{c}", tempo=60) or {}).get("esferaId") or "?", novos, 4, "Órgãos"))
     salva(arq, est)
     valem = {n: a for n, a in atas.items() if est["esferas"].get(a[3]) in ESFERAS and a[1] <= str(hoje)}
     print(f"{len(valem)} são de órgãos federais, estaduais ou distritais", flush=True)
@@ -218,7 +262,7 @@ def main():
     faltam = [c for c in por_compra if c not in com_compras and c not in est["compras"]]
     print(f"PNCP: ler itens de {len(faltam)} compras", flush=True)
     for i in range(0, len(faltam), 3000):
-        est["compras"].update(em_paralelo(itens_da_compra, faltam[i:i + 3000], 8, "Itens de compras"))
+        est["compras"].update(em_paralelo(itens_da_compra, faltam[i:i + 3000], 4, "Itens de compras"))
         salva(arq, est)
     muitas = 0
     for c, nrs in por_compra.items():
@@ -240,7 +284,7 @@ def main():
         cnpj, cod = chave.split("|")
         d = pega(f"{PNCP}/pncp/v1/orgaos/{cnpj}/unidades/{cod}", tempo=60) or {}
         return (((d.get("municipio") or {}).get("uf")) or {}).get("siglaUF") or ""
-    est["ufs"].update(em_paralelo(uf, unidades, 8, "Unidades"))
+    est["ufs"].update(em_paralelo(uf, unidades, 4, "Unidades"))
     salva(arq, est)
     agora = datetime.now(BRT).strftime("%Y-%m-%d %H:%M:%S BRT")
     json.dump({"lido": agora, "itens": list(itens.values()), "atas": {

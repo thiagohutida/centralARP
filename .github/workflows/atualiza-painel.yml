@@ -29,7 +29,7 @@ jobs:
   atas:
     name: Atas vigentes (PNCP e Compras.gov.br)
     runs-on: ubuntu-latest
-    timeout-minutes: 350
+    timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache/restore@v4
@@ -39,7 +39,7 @@ jobs:
           restore-keys: atas-
       - run: python -u coleta/atas.py estado atas.json
       # Guarda o que já foi lido mesmo se a coleta parar no meio
-      - if: ${{ !cancelled() && hashFiles('estado/estado.json.gz') != '' }}
+      - if: ${{ always() && hashFiles('estado/estado.json.gz') != '' }}
         uses: actions/cache/save@v4
         with:
           path: estado
