@@ -17,7 +17,7 @@ PECA = r"\b(capa|suporte|controle remoto|pecas?|cabo|mochila|maleta|bateria|font
 
 F = [
     # nome, PDMs, procurar, excluir
-    ("Aparelho de ar-condicionado", [13768], r"\b(ar condicionado|arcondicionado|condicionador(es)? de ar|split)\b", PECA + r"|veicul|automotiv|onibus|cortina de ar|caminh|van\b|sedan|pick ?up|suv"),
+    ("Aparelho de ar-condicionado", [13768], r"\b(ar condicionado|arcondicionado|condicionador(es)? de ar|split)\b", PECA + r"|veicul|automotiv|onibus|cortina de ar|defletor|difusor|helice|dreno|gabinete|chassi|caminh|van\b|sedan|pick ?up|suv"),
     ("Cadeira", [313, 331, 4083, 13678, 14303, 4079, 10981, 10982, 10983, 10984], r"\b(cadeiras?|poltronas?,? ?-? ?(tipo )?(giratoria|executiva|presidente|diretor|espaldar|escritorio|secretaria))\b", r"\b(rodas?|banho|higienica|longarina|odontologica|alimentacao|praia|dobravel|carro|plastica|evacuacao|obeso|hidraulica|cabeleireiro|escolar|universitaria|infantil|coleta|hemodialise|elevador|para mesa)\b|mesa|conjunto"),
     ("Poltrona", [10984, 4091, 18365], r"\bpoltronas?\b", r"\b(giratori|executiv|presidente|diretor|espaldar|escritorio|secretaria|base|prancheta para|aviao|carro|onibus|capa|hospitalar|hemodi|coleta|amament|acompanhante|odonto|massa)\w*"),
     ("Longarina", [16315], r"\blongarinas?\b", r"\b(estante|pallet|porta)\b"),
@@ -158,19 +158,31 @@ def medidas(fam, texto):
     return out
 
 
+FAIXA_PRECO = (0.2, 5)  # fora disso é quase sempre peça, acessório ou bem de outro porte
+
+
 def grau(fam, m_pad, m_ata, preco_pad, preco_ata):
-    """Alta: características conferíveis batem e o preço está na faixa.
-    Média: mesmo tipo de bem, sem dados para conferir. Baixa: algo diverge ou o preço foge de 0,5 a 1,5."""
-    if not preco_pad or not (0.5 <= preco_ata / preco_pad <= 1.5):
+    """Alta: características conferíveis batem e o preço está na faixa de 0,5 a 1,5.
+    Média: mesmo tipo de bem, sem dados para conferir.
+    Baixa: característica um pouco diferente ou preço fora da faixa.
+    None: bens claramente diferentes (12.000 x 60.000 BTU, cadeira fixa x giratória); não aparece."""
+    razao = preco_ata / preco_pad
+    if not FAIXA_PRECO[0] <= razao <= FAIXA_PRECO[1]:
+        return None
+    bate = diverge = 0
+    for k in m_pad.keys() & m_ata.keys():
+        if k == "tipo":
+            if m_pad[k] != m_ata[k]:
+                return None
+            continue
+        maior = max(m_pad[k], m_ata[k])
+        dif = abs(m_pad[k] - m_ata[k])
+        if dif > max(.25, MEDIDAS[k][3]) * maior:
+            return None
+        if dif > MEDIDAS[k][3] * maior:
+            diverge += 1
+        else:
+            bate += 1
+    if diverge or not 0.5 <= razao <= 1.5:
         return "Baixa"
-    bate = 0
-    for k, v in m_pad.items():
-        if k in m_ata:
-            if k == "tipo":
-                if v != m_ata[k]:
-                    return "Baixa"
-            elif abs(v - m_ata[k]) > MEDIDAS[k][3] * max(v, m_ata[k]):
-                return "Baixa"
-            else:
-                bate += 1
     return "Alta" if bate else "Média"

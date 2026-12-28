@@ -44,15 +44,18 @@ def cruza(pad, atas):
             f = familia(texto)
             if f is None or not por_familia[f] or not it["unit"]:
                 continue
+            m = medidas(f, texto)
+            pares = [(a, g) for a in por_familia[f] if (g := grau(f, m, a["medidas"], it["unit"], a["preco"]))]
+            if not pares:
+                continue
             achou += 1
-            n, m = len(pads), medidas(f, texto)
+            n = len(pads)
             pads.append({"nr_convenio": c["nr"], "uf_convenente": c["uf"], "convenente": c["convenente"],
                          "descricao_item_pad": texto, "situacao_aquisicao": "não adquirido",
                          "data_hora_leitura_pad": c["lido"], "qtd_pad_total": it["qtd"], "qtd_pendente": it["qtd"],
                          "valor_unit_pad": it["unit"], "valor_total_pendente": round(it["qtd"] * it["unit"], 2)})
-            for a in por_familia[f]:
+            for a, g in pares:
                 dif = round(it["unit"] - a["preco"], 2)
-                g = grau(f, m, a["medidas"], it["unit"], a["preco"])
                 if g == "Alta" and a["origem"] == "pncp_varias":
                     g = "Média"
                 if a.get("catmat"):
