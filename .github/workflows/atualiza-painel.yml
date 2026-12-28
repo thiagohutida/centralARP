@@ -58,6 +58,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { path: dados, merge-multiple: true }
+      - name: Comparar com o painel publicado
+        run: python coleta/compara.py dados/pad.json index.html
       - run: python coleta/painel.py dados/pad.json dados/atas.json index.html
       - name: Gravar a página
         run: |
