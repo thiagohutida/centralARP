@@ -38,6 +38,7 @@ jobs:
           key: atas-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: atas-
       - run: python -u coleta/atas.py estado atas.json
+        timeout-minutes: 335 # para antes do limite do GitHub, para dar tempo de guardar o estado
       # Guarda o que já foi lido mesmo se a coleta parar no meio
       - if: ${{ always() && hashFiles('estado/estado.json.gz') != '' }}
         uses: actions/cache/save@v4
