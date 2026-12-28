@@ -1,0 +1,18 @@
+name: Teste de acesso às fontes
+on:
+  push:
+    branches: ['claude/teste-acesso-fontes']
+permissions:
+  contents: read
+jobs:
+  teste:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Testa as fontes
+        run: |
+          t(){ echo "=== $1"; curl -sS -o /tmp/b --connect-timeout 60 -m 180 -w 'HTTP %{http_code} | %{size_download} bytes | conexao %{time_connect}s | total %{time_total}s\n' "$2" || true; head -c 200 /tmp/b 2>/dev/null | tr -d '\000' ; echo; rm -f /tmp/b; }
+          for i in 1 2 3; do t "PNCP $i" "https://pncp.gov.br/api/consulta/v1/atas?dataInicial=20261215&dataFinal=20261227&pagina=$i&tamanhoPagina=50"; done
+          t "Transferegov lista" "https://api-publica.transferegov.gestao.gov.br/downloads/dadosgov/?restype=container&comp=list"
+          t "Transferegov convenio" "https://api-publica.transferegov.gestao.gov.br/downloads/dadosgov/siconv_convenio.zip"
+          t "Compras" "https://dadosabertos.compras.gov.br/modulo-arp/2_consultarARPItem?pagina=1&tamanhoPagina=10&dataVigenciaInicialMin=2026-06-01&dataVigenciaInicialMax=2026-06-10"
