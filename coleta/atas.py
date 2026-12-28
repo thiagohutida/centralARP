@@ -1,0 +1,255 @@
+"""Atualiza a lista de itens de atas vigentes que permitem adesão.
+
+Fontes: PNCP (todas as atas, com vigência e adesão) e Compras.gov.br (itens
+registrados em cada ata). O estado fica em uma pasta que é reaproveitada no
+dia seguinte: a primeira execução lê a base inteira e as seguintes só o que mudou.
+
+Uso: python coleta/atas.py PASTA_DO_ESTADO SAIDA.json
+"""
+import gzip
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+
+from familias import PDMS, familia
+
+BRT = timezone(timedelta(hours=-3))
+PNCP = "https://pncp.gov.br/api"
+COMPRAS = "https://dadosabertos.compras.gov.br/modulo-arp/2_consultarARPItem"
+ESFERAS = {"F": "federal", "E": "estadual", "D": "distrital"}  # municipais ficam fora
+MAX_ATAS_POR_COMPRA = 10
+VERSAO = 1
+
+
+def pega(url, tentativas=7, espera=4, tempo=180):
+    erro = None
+    for t in range(tentativas):
+        try:
+            with urllib.request.urlopen(url, timeout=tempo) as r:
+                corpo = r.read()
+                return json.loads(corpo) if corpo else None
+        except urllib.error.HTTPError as e:
+            if e.code in (404, 204):
+                return None
+            erro = e
+        except Exception as e:
+            erro = e
+        time.sleep(espera * (t + 1))
+    raise RuntimeError(f"{url}: {erro}")
+
+
+def abre(caminho, padrao):
+    if not os.path.exists(caminho):
+        return padrao
+    with gzip.open(caminho, "rt", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def salva(caminho, dado):
+    with gzip.open(caminho + ".p", "wt", encoding="utf-8", compresslevel=6) as f:
+        json.dump(dado, f, ensure_ascii=False, separators=(",", ":"))
+    os.replace(caminho + ".p", caminho)
+
+
+def paginas(url, paralelo):
+    """Lê todas as páginas de uma consulta do PNCP; qualquer página perdida interrompe."""
+    p1 = pega(f"{url}&pagina=1&tamanhoPagina=500")
+    if not p1:
+        return
+    yield p1["data"]
+    total = p1["totalPaginas"]
+    with ThreadPoolExecutor(paralelo) as ex:
+        lidas = ex.map(lambda n: pega(f"{url}&pagina={n}&tamanhoPagina=500"), range(2, total + 1))
+        for n, d in enumerate(lidas, 2):
+            if n % 50 == 0:
+                print(f"  página {n} de {total}", flush=True)
+            yield (d or {}).get("data", [])
+
+
+def aplica(atas, registros):
+    """Guarda só as atas que permitem adesão; devolve as compras mexidas."""
+    mexidas = set()
+    for x in registros:
+        nr = x["numeroControlePNCPAta"]
+        mexidas.add(x["numeroControlePNCPCompra"])
+        if x.get("possibilidadeAdesao") is True and not x.get("cancelado"):
+            atas[nr] = [x["numeroControlePNCPCompra"], (x.get("vigenciaInicio") or "")[:10],
+                        (x.get("vigenciaFim") or "")[:10], x["cnpjOrgao"], x.get("codigoUnidadeOrgao") or "",
+                        x.get("nomeUnidadeOrgao") or x.get("nomeOrgao") or ""]
+        else:
+            atas.pop(nr, None)
+    return mexidas
+
+
+def atualiza_atas(est, hoje):
+    atas = est["atas"]
+    if not est.get("lido_ate"):
+        print("Primeira leitura do PNCP: base completa", flush=True)
+        dia = hoje.strftime("%Y%m%d")
+        for regs in paginas(f"{PNCP}/consulta/v1/atas?dataInicial={dia}&dataFinal={dia}", 6):
+            aplica(atas, regs)
+    else:
+        ini = datetime.strptime(est["lido_ate"], "%Y-%m-%d").date() - timedelta(days=1)
+        mexidas = set()
+        for regs in paginas(f"{PNCP}/consulta/v1/atas/atualizacao?dataInicial={ini:%Y%m%d}&dataFinal={hoje:%Y%m%d}", 3):
+            mexidas |= aplica(atas, regs)
+        for c in mexidas:
+            est["compras"].pop(c, None)
+        print(f"PNCP: {len(mexidas)} compras com atas alteradas desde {ini}", flush=True)
+    est["lido_ate"] = str(hoje)
+    for nr in [n for n, a in atas.items() if a[2] < str(hoje)]:
+        del atas[nr]
+
+
+def em_paralelo(funcao, chaves, trabalhadores, rotulo):
+    """Falhas isoladas não derrubam a coleta, mas são contadas."""
+    chaves, saida, falhas = list(chaves), {}, 0
+
+    def tenta(k):
+        try:
+            return k, funcao(k), None
+        except Exception as e:
+            return k, None, e
+    with ThreadPoolExecutor(trabalhadores) as ex:
+        for i, (k, v, e) in enumerate(ex.map(tenta, chaves), 1):
+            if e:
+                falhas += 1
+                if falhas <= 5:
+                    print(f"  {rotulo}: {e}", flush=True)
+            else:
+                saida[k] = v
+            if i % 2000 == 0:
+                print(f"  {rotulo}: {i} de {len(chaves)}", flush=True)
+    if falhas > max(5, len(chaves) * .02):
+        raise SystemExit(f"{rotulo}: {falhas} falhas em {len(chaves)}; coleta interrompida")
+    return saida
+
+
+def partes(controle):
+    m = re.match(r"(\d{14})-\d+-(\d+)/(\d{4})", controle)
+    return m[1], m[3], int(m[2])
+
+
+def itens_compras_gov(hoje):
+    """Itens registrados em ata no Compras.gov.br, por tipo de bem."""
+    janelas = [(hoje - timedelta(days=364 * (i + 1) + i), hoje - timedelta(days=365 * i)) for i in range(2)]
+
+    def consulta(chave):
+        pdm, (ini, fim) = chave
+        regs, p = [], 1
+        while True:
+            d = pega(f"{COMPRAS}?tamanhoPagina=500&pagina={p}&dataVigenciaInicialMin={ini}"
+                     f"&dataVigenciaInicialMax={fim}&codigoPdm={pdm}") or {}
+            regs += d.get("resultado", [])
+            if p >= d.get("totalPaginas", 0):
+                return regs
+            p += 1
+    saida = []
+    for regs in em_paralelo(consulta, [(p, j) for p in PDMS for j in janelas], 3, "Compras.gov.br").values():
+        saida += regs
+    return saida
+
+
+def itens_da_compra(controle):
+    cnpj, ano, seq = partes(controle)
+    base = f"{PNCP}/pncp/v1/orgaos/{cnpj}/compras/{ano}/{seq}/itens"
+    achados, p = [], 1
+    while True:
+        lote = pega(f"{base}?pagina={p}&tamanhoPagina=500", tempo=60) or []
+        for i in lote:
+            if i.get("materialOuServico") != "S" and i.get("temResultado") and familia(i["descricao"]) is not None:
+                achados.append(i)
+        if len(lote) < 500:
+            break
+        p += 1
+    saida = []
+    for i in achados:
+        res = [r for r in pega(f"{base}/{i['numeroItem']}/resultados", tempo=60) or []
+               if not r.get("dataCancelamento") and r.get("valorUnitarioHomologado")]
+        if res:
+            r = min(res, key=lambda r: r.get("ordemClassificacaoSrp") or 1)
+            saida.append([str(i["numeroItem"]), " ".join(i["descricao"].split())[:600],
+                          i.get("unidadeMedida") or "", r["valorUnitarioHomologado"]])
+    return saida
+
+
+def main():
+    pasta, destino = sys.argv[1:3]
+    os.makedirs(pasta, exist_ok=True)
+    arq = os.path.join(pasta, "estado.json.gz")
+    hoje = datetime.now(BRT).date()
+    est = abre(arq, {})
+    if est.get("versao") != VERSAO:
+        est = {"versao": VERSAO, "atas": {}, "esferas": {}, "ufs": {}, "compras": {}}
+    atualiza_atas(est, hoje)
+    salva(arq, est)
+    atas = est["atas"]
+    print(f"{len(atas)} atas vigentes que permitem adesão", flush=True)
+
+    novos = {a[3] for a in atas.values()} - set(est["esferas"])
+    est["esferas"].update(em_paralelo(
+        lambda c: (pega(f"{PNCP}/pncp/v1/orgaos/{c}", tempo=60) or {}).get("esferaId") or "?", novos, 8, "Órgãos"))
+    salva(arq, est)
+    valem = {n: a for n, a in atas.items() if est["esferas"].get(a[3]) in ESFERAS and a[1] <= str(hoje)}
+    print(f"{len(valem)} são de órgãos federais, estaduais ou distritais", flush=True)
+
+    itens, com_compras = {}, set()
+    for r in itens_compras_gov(hoje):
+        nr, preco = r.get("numeroControlePncpAta"), r.get("valorUnitario")
+        if nr in valem:
+            com_compras.add(valem[nr][0])
+            if not r.get("itemExcluido") and preco and familia(r["descricaoItem"]) is not None:
+                n = str(int(r["numeroItem"])) if r["numeroItem"].isdigit() else r["numeroItem"]
+                itens[nr, n] = {"ata": nr, "nr": n, "desc": " ".join(r["descricaoItem"].split())[:600], "un": "",
+                                "preco": preco, "catmat": str(r["codigoItem"]), "pdm": r["codigoPdm"],
+                                "nome_pdm": r["nomePdm"], "limite": r.get("maximoAdesao"), "origem": "compras"}
+    print(f"Compras.gov.br: {len(itens)} itens em {len({k[0] for k in itens})} atas", flush=True)
+
+    por_compra = {}
+    for nr, a in valem.items():
+        por_compra.setdefault(a[0], []).append(nr)
+    est["compras"] = {c: v for c, v in est["compras"].items() if c in por_compra}
+    faltam = [c for c in por_compra if c not in com_compras and c not in est["compras"]]
+    print(f"PNCP: ler itens de {len(faltam)} compras", flush=True)
+    for i in range(0, len(faltam), 3000):
+        est["compras"].update(em_paralelo(itens_da_compra, faltam[i:i + 3000], 8, "Itens de compras"))
+        salva(arq, est)
+    muitas = 0
+    for c, nrs in por_compra.items():
+        if c in com_compras or not est["compras"].get(c):
+            continue
+        if len(nrs) > MAX_ATAS_POR_COMPRA:
+            muitas += 1
+            continue
+        for nr in nrs:
+            for n, desc, un, preco in est["compras"][c]:
+                itens[nr, n] = {"ata": nr, "nr": n, "desc": desc, "un": un, "preco": preco,
+                                "origem": "pncp" if len(nrs) == 1 else "pncp_varias"}
+    print(f"{muitas} compras com mais de {MAX_ATAS_POR_COMPRA} atas ficaram fora", flush=True)
+
+    usadas = sorted({k[0] for k in itens})
+    unidades = {f"{valem[n][3]}|{valem[n][4]}" for n in usadas} - set(est["ufs"])
+
+    def uf(chave):
+        cnpj, cod = chave.split("|")
+        d = pega(f"{PNCP}/pncp/v1/orgaos/{cnpj}/unidades/{cod}", tempo=60) or {}
+        return (((d.get("municipio") or {}).get("uf")) or {}).get("siglaUF") or ""
+    est["ufs"].update(em_paralelo(uf, unidades, 8, "Unidades"))
+    salva(arq, est)
+    agora = datetime.now(BRT).strftime("%Y-%m-%d %H:%M:%S BRT")
+    json.dump({"lido": agora, "itens": list(itens.values()), "atas": {
+        n: {"orgao": valem[n][5], "esfera": ESFERAS[est["esferas"][valem[n][3]]],
+            "uf": est["ufs"].get(f"{valem[n][3]}|{valem[n][4]}", ""), "fim": valem[n][2],
+            "compra": valem[n][0]} for n in usadas}},
+        open(destino, "w", encoding="utf-8"), ensure_ascii=False)
+    print(f"{len(itens)} itens em {len(usadas)} atas", flush=True)
+
+
+if __name__ == "__main__":
+    main()
