@@ -170,7 +170,7 @@ def em_paralelo(funcao, chaves, trabalhadores, rotulo):
                 saida[k] = v
             if i % 2000 == 0:
                 print(f"  {rotulo}: {i} de {len(chaves)}", flush=True)
-    if falhas > max(5, len(chaves) * .02):
+    if falhas > max(10, len(chaves) * .02):
         raise SystemExit(f"{rotulo}: {falhas} falhas em {len(chaves)}; coleta interrompida")
     return saida
 
@@ -180,24 +180,47 @@ def partes(controle):
     return m[1], m[3], int(m[2])
 
 
-def itens_compras_gov(hoje):
-    """Itens registrados em ata no Compras.gov.br, por tipo de bem."""
-    janelas = [(hoje - timedelta(days=364 * (i + 1) + i), hoje - timedelta(days=365 * i)) for i in range(2)]
+def itens_compras_gov(guardado, hoje, grava):
+    """Itens registrados em ata no Compras.gov.br, por tipo de bem.
+
+    A consulta é lenta. As atas do último ano são relidas todo dia; as mais antigas,
+    que quase não mudam, uma vez por semana. Se uma consulta falha, vale a leitura anterior."""
+    janelas = {"recente": (hoje - timedelta(days=364), hoje),
+               "antiga": (hoje - timedelta(days=722), hoje - timedelta(days=357))}
+
+    def vencida(pdm, nome):
+        g = guardado.get(f"{pdm}|{nome}")
+        idade = (hoje - datetime.strptime(g["dia"], "%Y-%m-%d").date()).days if g else 99
+        return idade >= (1 if nome == "recente" else 5 + pdm % 3)
 
     def consulta(chave):
-        pdm, (ini, fim) = chave
+        pdm, nome = chave.split("|")
+        ini, fim = janelas[nome]
         regs, p = [], 1
         while True:
             d = pega(f"{COMPRAS}?tamanhoPagina=500&pagina={p}&dataVigenciaInicialMin={ini}"
-                     f"&dataVigenciaInicialMax={fim}&codigoPdm={pdm}") or {}
-            regs += d.get("resultado", [])
+                     f"&dataVigenciaInicialMax={fim}&codigoPdm={pdm}", tentativas=4) or {}
+            for r in d.get("resultado", []):
+                if r.get("numeroControlePncpAta") and r.get("valorUnitario"):
+                    regs.append([r["numeroControlePncpAta"], r["numeroItem"], " ".join((r["descricaoItem"] or "").split())[:600],
+                                 r["valorUnitario"], str(r["codigoItem"]), r["codigoPdm"], r["nomePdm"], bool(r.get("itemExcluido"))])
             if p >= d.get("totalPaginas", 0):
                 return regs
             p += 1
-    saida = []
-    for regs in em_paralelo(consulta, [(p, j) for p in PDMS for j in janelas], 3, "Compras.gov.br").values():
-        saida += regs
-    return saida
+    validas = {f"{p}|{j}" for p in PDMS for j in janelas}
+    for k in set(guardado) - validas:
+        del guardado[k]
+    pedir = [f"{p}|{j}" for j in janelas for p in PDMS if vencida(p, j)]
+    print(f"Compras.gov.br: {len(pedir)} consultas", flush=True)
+    for i in range(0, len(pedir), 30):
+        for k, regs in em_paralelo(consulta, pedir[i:i + 30], 3, "Compras.gov.br").items():
+            guardado[k] = {"dia": str(hoje), "regs": regs}
+        grava()
+        print(f"  {min(i + 30, len(pedir))} de {len(pedir)}", flush=True)
+    faltam = validas - set(guardado)
+    if len(faltam) > 10:
+        raise SystemExit(f"Compras.gov.br: {len(faltam)} consultas sem nenhuma leitura; coleta interrompida")
+    return [r for g in guardado.values() for r in g["regs"]]
 
 
 def itens_da_compra(controle):
@@ -244,15 +267,14 @@ def main():
     print(f"{len(valem)} são de órgãos federais, estaduais ou distritais", flush=True)
 
     itens, com_compras = {}, set()
-    for r in itens_compras_gov(hoje):
-        nr, preco = r.get("numeroControlePncpAta"), r.get("valorUnitario")
+    for nr, n, desc, preco, catmat, pdm, nome_pdm, excluido in itens_compras_gov(
+            est.setdefault("compras_gov", {}), hoje, lambda: salva(arq, est)):
         if nr in valem:
             com_compras.add(valem[nr][0])
-            if not r.get("itemExcluido") and preco and familia(r["descricaoItem"]) is not None:
-                n = str(int(r["numeroItem"])) if r["numeroItem"].isdigit() else r["numeroItem"]
-                itens[nr, n] = {"ata": nr, "nr": n, "desc": " ".join(r["descricaoItem"].split())[:600], "un": "",
-                                "preco": preco, "catmat": str(r["codigoItem"]), "pdm": r["codigoPdm"],
-                                "nome_pdm": r["nomePdm"], "limite": r.get("maximoAdesao"), "origem": "compras"}
+            if not excluido and familia(desc) is not None:
+                n = str(int(n)) if n.isdigit() else n
+                itens[nr, n] = {"ata": nr, "nr": n, "desc": desc, "un": "", "preco": preco, "catmat": catmat,
+                                "pdm": pdm, "nome_pdm": nome_pdm, "origem": "compras"}
     print(f"Compras.gov.br: {len(itens)} itens em {len({k[0] for k in itens})} atas", flush=True)
 
     por_compra = {}
@@ -264,6 +286,7 @@ def main():
     for i in range(0, len(faltam), 3000):
         est["compras"].update(em_paralelo(itens_da_compra, faltam[i:i + 3000], 4, "Itens de compras"))
         salva(arq, est)
+        print(f"  {min(i + 3000, len(faltam))} de {len(faltam)}", flush=True)
     muitas = 0
     for c, nrs in por_compra.items():
         if c in com_compras or not est["compras"].get(c):
