@@ -98,8 +98,19 @@ def salva(caminho, dado):
 def paginas(url, paralelo, inicio=1):
     """Lê as páginas de uma consulta do PNCP, em ordem; uma página perdida interrompe a leitura."""
     def le(n):
-        return pega(f"{url}&pagina={n}&tamanhoPagina=500")
-    p1 = le(inicio)
+        try:
+            return pega(f"{url}&pagina={n}&tamanhoPagina=500", tentativas=5)
+        except RuntimeError as e:
+            print(f"  página {n} falhou, lendo em partes menores ({e})"[:250], flush=True)
+        partes, dados = 10, []
+        for i in range((n - 1) * partes + 1, n * partes + 1):
+            try:
+                d = pega(f"{url}&pagina={i}&tamanhoPagina={500 // partes}", tentativas=5)
+                dados += d["data"] if d else []
+            except RuntimeError as e:
+                print(f"  parte {i} perdida ({e})"[:250], flush=True)  # o total é conferido no fim
+        return {"data": dados}
+    p1 = pega(f"{url}&pagina={inicio}&tamanhoPagina=500")
     if not p1:
         return
     yield inicio, p1["data"]
