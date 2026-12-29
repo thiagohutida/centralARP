@@ -16,16 +16,18 @@ import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from familias import PDMS, familia
 
+INICIO_DA_VOLTA = date(2025, 6, 1)  # quase nenhuma ata sem alteração desde antes disso ainda vale
+PRAZO_DA_VOLTA = 100 * 60
 BRT = timezone(timedelta(hours=-3))
 PNCP = "https://pncp.gov.br/api"
 COMPRAS = "https://dadosabertos.compras.gov.br/modulo-arp/2_consultarARPItem"
 # "N" são entidades nacionais, como conselhos profissionais; municipais ficam fora
 ESFERAS = {"F": "federal", "E": "estadual", "D": "distrital", "N": "federal"}
-VERSAO = 2
+VERSAO = 3
 
 
 class Ritmo:
@@ -95,36 +97,19 @@ def salva(caminho, dado):
     os.replace(caminho + ".p", caminho)
 
 
-def paginas(url, paralelo, inicio=1):
-    """Lê as páginas de uma consulta do PNCP, em ordem; uma página perdida interrompe a leitura."""
-    def le(n):
-        try:
-            return pega(f"{url}&pagina={n}&tamanhoPagina=500", tentativas=5)
-        except RuntimeError as e:
-            print(f"  página {n} falhou, lendo em partes menores ({e})"[:250], flush=True)
-        partes, dados = 10, []
-        for i in range((n - 1) * partes + 1, n * partes + 1):
-            try:
-                d = pega(f"{url}&pagina={i}&tamanhoPagina={500 // partes}", tentativas=5)
-                dados += d["data"] if d else []
-            except RuntimeError as e:
-                print(f"  parte {i} perdida ({e})"[:250], flush=True)  # o total é conferido no fim
-        return {"data": dados}
-    p1 = pega(f"{url}&pagina={inicio}&tamanhoPagina=500")
+def do_dia(dia):
+    """Atas incluídas ou alteradas em um dia. Dias inteiros têm poucas páginas; a consulta geral de
+    vigentes, com quase mil páginas, derruba o PNCP nas últimas."""
+    url = f"{PNCP}/consulta/v1/atas/atualizacao?dataInicial={dia:%Y%m%d}&dataFinal={dia:%Y%m%d}&tamanhoPagina=500&pagina="
+    p1 = pega(url + "1")
     if not p1:
-        return
-    yield inicio, p1["data"]
-    total, registros = p1["totalPaginas"], len(p1["data"])
-    print(f"  {total} páginas", flush=True)
-    with ThreadPoolExecutor(paralelo) as ex:
-        for i in range(inicio + 1, total + 1, 50):
-            bloco = range(i, min(i + 50, total + 1))
-            for n, d in zip(bloco, ex.map(le, bloco)):
-                registros += len(d["data"]) if d else 0
-                yield n, d["data"] if d else []
-    esperados = p1["totalRegistros"] - (inicio - 1) * 500
-    if registros < esperados * .99:
-        raise SystemExit(f"PNCP: {registros} registros lidos de {esperados}; leitura incompleta")
+        return []
+    regs = p1["data"]
+    for n in range(2, p1["totalPaginas"] + 1):
+        regs += (pega(url + str(n)) or {"data": []})["data"]
+    if len(regs) < p1["totalRegistros"]:
+        raise RuntimeError(f"PNCP, {dia}: {len(regs)} registros de {p1['totalRegistros']}")
+    return regs
 
 
 def aplica(atas, registros):
@@ -142,31 +127,53 @@ def aplica(atas, registros):
     return mexidas
 
 
+def le_dias(est, dias, grava, prazo=None):
+    """Aplica os dias na ordem dada e devolve quantos foram lidos sem falha desde o começo."""
+    lidos = 0
+    with ThreadPoolExecutor(3) as ex:
+        for i in range(0, len(dias), 6):
+            if prazo and time.time() > prazo:
+                break
+            bloco = dias[i:i + 6]
+            for dia, tarefa in [(d, ex.submit(do_dia, d)) for d in bloco]:
+                regs = tarefa.result()
+                mexidas = aplica(est["atas"], regs)
+                if not prazo:  # na volta no tempo os itens já guardados continuam valendo
+                    est["mexidas"] = sorted(set(est.get("mexidas", [])) | mexidas)
+                lidos += 1
+            grava(dias[lidos - 1])
+            print(f"  PNCP: lido {bloco[0]} a {bloco[-1]}", flush=True)
+    return lidos
+
+
 def atualiza_atas(est, hoje, grava):
-    atas = est["atas"]
-    if not est.get("lido_ate"):
-        # A base inteira demora; o ponto de parada é salvo para continuar de onde estava
-        base = est.setdefault("base", {"dia": str(hoje), "pagina": 1})
-        print(f"PNCP: base completa de {base['dia']}, a partir da página {base['pagina']}", flush=True)
-        dia = base["dia"].replace("-", "")
-        for n, regs in paginas(f"{PNCP}/consulta/v1/atas?dataInicial={dia}&dataFinal={dia}", 3, base["pagina"]):
-            aplica(atas, regs)
-            if n % 50 == 0:
-                base["pagina"] = n + 1
-                grava()
-                print(f"  página {n}", flush=True)
-        est["lido_ate"] = est.pop("base")["dia"]
+    """Todo dia lê o que mudou. Na primeira vez também volta no tempo, dia a dia, até cobrir as atas
+    que ainda valem; essa volta tem prazo por execução e continua no dia seguinte."""
+    ate = est.setdefault("lido_ate", str(hoje))
+    ini = datetime.strptime(ate, "%Y-%m-%d").date() - timedelta(days=2)
+    novos = [ini + timedelta(days=i) for i in range((hoje - ini).days + 1)]
+
+    def avanca(dia):
+        est["lido_ate"] = str(dia)
         grava()
-    ini = datetime.strptime(est["lido_ate"], "%Y-%m-%d").date() - timedelta(days=1)
-    mexidas = set()
-    for _, regs in paginas(f"{PNCP}/consulta/v1/atas/atualizacao?dataInicial={ini:%Y%m%d}&dataFinal={hoje:%Y%m%d}", 2):
-        mexidas |= aplica(atas, regs)
-    for c in mexidas:
+    le_dias(est, novos, avanca)
+
+    def recua(dia):
+        est["volta"] = str(dia)
+        grava()
+    volta = datetime.strptime(est.setdefault("volta", str(ini)), "%Y-%m-%d").date()
+    dias = [volta - timedelta(days=i) for i in range(1, (volta - INICIO_DA_VOLTA).days + 1)]
+    if dias:
+        print(f"PNCP: volta no tempo, de {dias[0]} até {INICIO_DA_VOLTA}", flush=True)
+        try:
+            n = le_dias(est, dias, recua, time.time() + PRAZO_DA_VOLTA)
+            print(f"  faltam {len(dias) - n} dias", flush=True)
+        except RuntimeError as e:
+            print(f"  volta interrompida, continua na próxima execução ({e})", flush=True)
+    for c in est.pop("mexidas", []):
         est["compras"].pop(c, None)
-    print(f"PNCP: {len(mexidas)} compras com atas alteradas desde {ini}", flush=True)
-    est["lido_ate"] = str(hoje)
-    for nr in [n for n, a in atas.items() if a[2] < str(hoje)]:
-        del atas[nr]
+    for nr in [n for n, a in est["atas"].items() if a[2] < str(hoje)]:
+        del est["atas"][nr]
 
 
 def em_paralelo(funcao, chaves, trabalhadores, rotulo):
