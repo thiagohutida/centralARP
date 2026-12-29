@@ -109,7 +109,7 @@ def _n(v):
 
 NUM = r"(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)"
 MEDIDAS = {
-    "btu": (re.compile(NUM + r"\s*(mil)?\s*btu"), 6000, 90000, .06),
+    "btu": (re.compile(NUM + r"\s*(mil)?\s*btu|btus?\W{1,8}" + NUM), 6000, 90000, .06),
     "polegadas": (re.compile(NUM + r"\s*(?:pol\b|polegadas?|\"|'{1,2}(?!\w))"), 7, 110, .05),
     "litros": (re.compile(NUM + r"\s*(?:litros?|lts?\b|l\b)"), 1, 900, .12),
     "va": (re.compile(NUM + r"\s*(k)?\s*v\.?a\b"), 300, 30000, .1),
