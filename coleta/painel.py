@@ -19,7 +19,7 @@ ORIGEM = {
     "pncp_varias": "Item da compra (PNCP; a compra tem {atas} atas vigentes, confirmar em qual delas está o item)",
 }
 ORDEM = {"Alta": 0, "Média": 1, "Baixa": 2}
-MAXIMO_POR_ITEM = 300  # os melhores pares de cada item do PAD, para a página abrir rápido no celular
+MAXIMO_POR_ITEM = 150  # os melhores pares de cada item do PAD, para a página abrir rápido no celular
 QUEDA_MAXIMA = 0.4  # se algum total cair mais que isso de um dia para o outro, nada é alterado
 PK = ["nr_convenio", "uf_convenente", "convenente", "descricao_item_pad", "situacao_aquisicao",
       "data_hora_leitura_pad", "qtd_pad_total", "qtd_pendente", "valor_unit_pad", "valor_total_pendente"]

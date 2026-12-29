@@ -107,7 +107,8 @@ def do_dia(dia):
     regs = p1["data"]
     for n in range(2, p1["totalPaginas"] + 1):
         regs += (pega(url + str(n)) or {"data": []})["data"]
-    if len(regs) < p1["totalRegistros"]:
+    # O total oscila um pouco quando uma ata muda durante a leitura
+    if len(regs) < p1["totalRegistros"] * .99 - 1:
         raise RuntimeError(f"PNCP, {dia}: {len(regs)} registros de {p1['totalRegistros']}")
     return regs
 
@@ -312,23 +313,25 @@ def main():
                                 "pdm": pdm, "nome_pdm": nome_pdm, "origem": "compras"}
     print(f"Compras.gov.br: {len(itens)} itens em {len({k[0] for k in itens})} atas", flush=True)
 
+    ja_lidos = {(valem[nr][0], n) for nr, n in itens}
     por_compra = {}
     for nr, a in valem.items():
         por_compra.setdefault(a[0], []).append(nr)
     est["compras"] = {c: v for c, v in est["compras"].items() if c in por_compra}
-    faltam = [c for c in por_compra if c not in com_compras and c not in est["compras"]]
+    # As compras do Compras.gov.br ficam por último: já têm itens, e o PNCP só completa os que faltam
+    faltam = sorted((c for c in por_compra if c not in est["compras"]), key=lambda c: c in com_compras)
     print(f"PNCP: ler itens de {len(faltam)} compras", flush=True)
     for i in range(0, len(faltam), 3000):
         est["compras"].update(em_paralelo(itens_da_compra, faltam[i:i + 3000], 4, "Itens de compras"))
         salva(arq, est)
         print(f"  {min(i + 3000, len(faltam))} de {len(faltam)}", flush=True)
     for c, nrs in por_compra.items():
-        if c in com_compras:
-            continue
         # O PNCP não diz em qual ata está cada item. Com várias atas na mesma compra, o item
         # aparece uma vez, com a ata que vence primeiro e o aviso para confirmar.
         nr = min(nrs, key=lambda n: (valem[n][2], n))
         for n, desc, un, preco in est["compras"].get(c) or []:
+            if (c, n) in ja_lidos:
+                continue
             itens[nr, n] = {"ata": nr, "nr": n, "desc": desc, "un": un, "preco": preco,
                             "origem": "pncp" if len(nrs) == 1 else "pncp_varias", "atas": len(nrs)}
 
