@@ -23,9 +23,9 @@ from familias import PDMS, familia
 BRT = timezone(timedelta(hours=-3))
 PNCP = "https://pncp.gov.br/api"
 COMPRAS = "https://dadosabertos.compras.gov.br/modulo-arp/2_consultarARPItem"
-ESFERAS = {"F": "federal", "E": "estadual", "D": "distrital"}  # municipais ficam fora
-MAX_ATAS_POR_COMPRA = 10
-VERSAO = 1
+# "N" são entidades nacionais, como conselhos profissionais; municipais ficam fora
+ESFERAS = {"F": "federal", "E": "estadual", "D": "distrital", "N": "federal"}
+VERSAO = 2
 
 
 class Ritmo:
@@ -55,7 +55,7 @@ class Ritmo:
 RITMO = {"pncp.gov.br": Ritmo(), "dadosabertos.compras.gov.br": Ritmo()}
 
 
-def pega(url, tentativas=7, espera=4, tempo=180):
+def pega(url, tentativas=9, espera=4, tempo=180):
     ritmo, erro, t, limites = RITMO[url.split("/")[2]], None, 0, 0
     while t < tentativas and limites < 40:
         ritmo.espera()
@@ -63,7 +63,10 @@ def pega(url, tentativas=7, espera=4, tempo=180):
             with urllib.request.urlopen(url, timeout=tempo) as r:
                 corpo = r.read()
                 ritmo.normal()
-                return json.loads(corpo) if corpo else None
+                if r.status == 204:
+                    return None
+                # Sob carga o PNCP devolve 200 com corpo vazio: é falha, não ausência de dados
+                return json.loads(corpo)
         except urllib.error.HTTPError as e:
             if e.code in (404, 204):
                 return None
@@ -100,13 +103,17 @@ def paginas(url, paralelo, inicio=1):
     if not p1:
         return
     yield inicio, p1["data"]
-    total = p1["totalPaginas"]
+    total, registros = p1["totalPaginas"], len(p1["data"])
     print(f"  {total} páginas", flush=True)
     with ThreadPoolExecutor(paralelo) as ex:
         for i in range(inicio + 1, total + 1, 50):
             bloco = range(i, min(i + 50, total + 1))
             for n, d in zip(bloco, ex.map(le, bloco)):
-                yield n, (d or {}).get("data", [])
+                registros += len(d["data"]) if d else 0
+                yield n, d["data"] if d else []
+    esperados = p1["totalRegistros"] - (inicio - 1) * 500
+    if registros < esperados * .99:
+        raise SystemExit(f"PNCP: {registros} registros lidos de {esperados}; leitura incompleta")
 
 
 def aplica(atas, registros):
@@ -193,20 +200,29 @@ def itens_compras_gov(guardado, hoje, grava):
         idade = (hoje - datetime.strptime(g["dia"], "%Y-%m-%d").date()).days if g else 99
         return idade >= (1 if nome == "recente" else 5 + pdm % 3)
 
+    def le(pdm, ini, fim, partir=3):
+        url = (f"{COMPRAS}?tamanhoPagina=500&dataVigenciaInicialMin={ini}&dataVigenciaInicialMax={fim}"
+               f"&codigoPdm={pdm}&pagina=")
+        try:
+            regs, p = [], 1
+            while True:
+                d = pega(url + str(p), tentativas=2 if partir else 5) or {}
+                regs += d.get("resultado", [])
+                if p >= d.get("totalPaginas", 0):
+                    return regs
+                p += 1
+        except RuntimeError:
+            if not partir:
+                raise
+            # Bens com muitos registros estouram o tempo do servidor; períodos menores passam
+            meio = ini + (fim - ini) / 2
+            return le(pdm, ini, meio, partir - 1) + le(pdm, meio + timedelta(days=1), fim, partir - 1)
+
     def consulta(chave):
         pdm, nome = chave.split("|")
-        ini, fim = janelas[nome]
-        regs, p = [], 1
-        while True:
-            d = pega(f"{COMPRAS}?tamanhoPagina=500&pagina={p}&dataVigenciaInicialMin={ini}"
-                     f"&dataVigenciaInicialMax={fim}&codigoPdm={pdm}", tentativas=4) or {}
-            for r in d.get("resultado", []):
-                if r.get("numeroControlePncpAta") and r.get("valorUnitario"):
-                    regs.append([r["numeroControlePncpAta"], r["numeroItem"], " ".join((r["descricaoItem"] or "").split())[:600],
-                                 r["valorUnitario"], str(r["codigoItem"]), r["codigoPdm"], r["nomePdm"], bool(r.get("itemExcluido"))])
-            if p >= d.get("totalPaginas", 0):
-                return regs
-            p += 1
+        return [[r["numeroControlePncpAta"], r["numeroItem"], " ".join((r["descricaoItem"] or "").split())[:600],
+                 r["valorUnitario"], str(r["codigoItem"]), r["codigoPdm"], r["nomePdm"], bool(r.get("itemExcluido"))]
+                for r in le(pdm, *janelas[nome]) if r.get("numeroControlePncpAta") and r.get("valorUnitario")]
     validas = {f"{p}|{j}" for p in PDMS for j in janelas}
     for k in set(guardado) - validas:
         del guardado[k]
@@ -252,8 +268,9 @@ def main():
     arq = os.path.join(pasta, "estado.json.gz")
     hoje = datetime.now(BRT).date()
     est = abre(arq, {})
-    if est.get("versao") != VERSAO:
-        est = {"versao": VERSAO, "atas": {}, "esferas": {}, "ufs": {}, "compras": {}}
+    if est.get("versao") != VERSAO:  # relê a lista de atas, aproveitando o que não muda
+        est = {"versao": VERSAO, "atas": est.get("atas", {}), "esferas": est.get("esferas", {}),
+               "ufs": est.get("ufs", {}), "compras": est.get("compras", {}), "compras_gov": est.get("compras_gov", {})}
     atualiza_atas(est, hoje, lambda: salva(arq, est))
     salva(arq, est)
     atas = est["atas"]
@@ -287,18 +304,15 @@ def main():
         est["compras"].update(em_paralelo(itens_da_compra, faltam[i:i + 3000], 4, "Itens de compras"))
         salva(arq, est)
         print(f"  {min(i + 3000, len(faltam))} de {len(faltam)}", flush=True)
-    muitas = 0
     for c, nrs in por_compra.items():
-        if c in com_compras or not est["compras"].get(c):
+        if c in com_compras:
             continue
-        if len(nrs) > MAX_ATAS_POR_COMPRA:
-            muitas += 1
-            continue
-        for nr in nrs:
-            for n, desc, un, preco in est["compras"][c]:
-                itens[nr, n] = {"ata": nr, "nr": n, "desc": desc, "un": un, "preco": preco,
-                                "origem": "pncp" if len(nrs) == 1 else "pncp_varias"}
-    print(f"{muitas} compras com mais de {MAX_ATAS_POR_COMPRA} atas ficaram fora", flush=True)
+        # O PNCP não diz em qual ata está cada item. Com várias atas na mesma compra, o item
+        # aparece uma vez, com a ata que vence primeiro e o aviso para confirmar.
+        nr = min(nrs, key=lambda n: (valem[n][2], n))
+        for n, desc, un, preco in est["compras"].get(c) or []:
+            itens[nr, n] = {"ata": nr, "nr": n, "desc": desc, "un": un, "preco": preco,
+                            "origem": "pncp" if len(nrs) == 1 else "pncp_varias", "atas": len(nrs)}
 
     usadas = sorted({k[0] for k in itens})
     unidades = {f"{valem[n][3]}|{valem[n][4]}" for n in usadas} - set(est["ufs"])

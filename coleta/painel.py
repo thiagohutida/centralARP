@@ -16,9 +16,10 @@ from familias import F, familia, grau, medidas
 ORIGEM = {
     "compras": "Item da ARP (Compras.gov.br)",
     "pncp": "Item da ARP (PNCP)",
-    "pncp_varias": "Item da compra (PNCP; há mais de uma ata, confirmar em qual delas está o item)",
+    "pncp_varias": "Item da compra (PNCP; a compra tem {atas} atas vigentes, confirmar em qual delas está o item)",
 }
 ORDEM = {"Alta": 0, "Média": 1, "Baixa": 2}
+MAXIMO_POR_ITEM = 300  # os melhores pares de cada item do PAD, para a página abrir rápido no celular
 QUEDA_MAXIMA = 0.4  # se algum total cair mais que isso de um dia para o outro, nada é alterado
 PK = ["nr_convenio", "uf_convenente", "convenente", "descricao_item_pad", "situacao_aquisicao",
       "data_hora_leitura_pad", "qtd_pad_total", "qtd_pendente", "valor_unit_pad", "valor_total_pendente"]
@@ -48,6 +49,8 @@ def cruza(pad, atas):
             pares = [(a, g) for a in por_familia[f] if (g := grau(f, m, a["medidas"], it["unit"], a["preco"]))]
             if not pares:
                 continue
+            pares.sort(key=lambda x: (ORDEM[x[1]], abs(1 - x[0]["preco"] / it["unit"])))
+            del pares[MAXIMO_POR_ITEM:]
             achou += 1
             n = len(pads)
             pads.append({"nr_convenio": c["nr"], "uf_convenente": c["uf"], "convenente": c["convenente"],
@@ -92,7 +95,7 @@ def empacota(pads, linhas, atas):
         i, d = x[3], atas["atas"][x[1]]
         a_linhas.append([t(x[1]), t(d["orgao"]), t(d["esfera"]), t(d["uf"]), t(d["fim"]), i["preco"], t(i["un"]),
                          t("Permitida (PNCP)"), t("condições aparentes favoráveis"), t(atas["lido"]),
-                         t(i["desc"]), t(i["nr"]), t(ORIGEM[i["origem"]])])
+                         t(i["desc"]), t(i["nr"]), t(ORIGEM[i["origem"]].format(**i))])
     exibe = sorted(range(len(linhas)), key=lambda i: ORDEM[linhas[i][8]])
     return {"v": 2, "n": len(linhas), "pk": PK, "ps": [1] * 6 + [0] * 4, "p": p,
             "ak": AK, "as": [1] * 6 + [0] + [1] * 7, "a": a_linhas, "rk": RK, "rs": [1, 0, 0, 0, 1],

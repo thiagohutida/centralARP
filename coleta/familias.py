@@ -79,9 +79,18 @@ PDMS = sorted({c for f in F for c in f["pdm"]})
 PREFIXO = re.compile(r"^(\W|\d|lote|item|itens|meta|etapa|grupo|cota|ampla|principal|reservada|exclusiva|me/epp|aquisicao|registro de precos?|contratacao|fornecimento|complementacao|ouvidoria|corregedoria|escola|esp[.]?|a|as|o|os|de|do|da|dos|das|para|tipo|id|l|ii?i?|/|-|,|[.])+\s+")
 
 
+# Primeira palavra que já indica peça, acessório ou outro produto
+OUTRO = re.compile(r"^(molho|colher|garfo|faca|jarra|toalha|caminho|bola|cinzeiro|mouse|teclado|bateria|motor|pivo|resina|cama|"
+                   r"colchonete|sistema|equipamentos?|kit limpeza|conjunto atualizacao|monitor portatil|projetor iluminacao|"
+                   r"estabilizador (- )?fotografico|circuito fechado|placa|lente|peca|componentes?|acessorios?|botao|tampa|"
+                   r"borracha|correia|protetor|fita|papel|limpador|lustra|extensao|servicos?|suportes?|cabos?|capas?|carro)\b")
+
+
 def familia(texto, alcance=70):
     """O bem precisa ser citado logo no começo; citado no fim, costuma ser acessório."""
     t = PREFIXO.sub("", norm(texto)) or norm(texto)
+    if OUTRO.match(t):
+        return None
     melhor = None
     for f in F:
         m = f["sim"].search(t[:alcance])
